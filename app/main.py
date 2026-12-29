@@ -47,7 +47,11 @@ class ApiError(Exception):
 
 
 def create_app(config: dict | None = None) -> Flask:
-    app = Flask(__name__)
+    # SonarQube S4502 (no CSRF protection) reviewed: the API authenticates only with a bearer
+    # token in the Authorization header and never sets cookies, and browsers do not add that
+    # header to cross-site requests by themselves, so CSRF does not apply.
+    # tests/test_app.py::test_never_sets_cookies keeps this true.
+    app = Flask(__name__)  # NOSONAR
     app.config.update(
         DATABASE=os.environ.get("NOTES_DB", "notes.db"),
         API_TOKEN=os.environ.get("NOTES_API_TOKEN", ""),

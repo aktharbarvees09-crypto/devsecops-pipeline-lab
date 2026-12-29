@@ -30,6 +30,18 @@ def test_health_has_security_headers(client):
         assert response.headers[name] == value
 
 
+def test_never_sets_cookies(client):
+    """The CSRF review in app/main.py relies on this: no cookies, only bearer tokens."""
+    responses = [
+        client.get("/health"),
+        client.get("/api/notes"),
+        client.post("/api/notes", json={"title": "x"}, headers=auth()),
+        client.post("/api/notes", json={"title": "x"}),
+        client.get("/nope"),
+    ]
+    assert all("Set-Cookie" not in r.headers for r in responses)
+
+
 @pytest.mark.parametrize("token", ["", "short"])
 def test_refuses_to_start_without_a_proper_token(tmp_path, monkeypatch, token):
     monkeypatch.setenv("NOTES_API_TOKEN", token)
