@@ -62,8 +62,10 @@ jobs:
           ci/sonar_up.sh /tmp/sonar
       - name: Scan the app (the quality gate must pass)
         run: |
-          SONAR_TOKEN=$(cat /tmp/sonar/analysis) ci/sonar_scan.sh .
-          python ci/sonar.py summary devsecops-pipeline-lab /tmp/sonar
+          rc=0
+          SONAR_TOKEN=$(cat /tmp/sonar/analysis) ci/sonar_scan.sh . || rc=$?
+          python ci/sonar.py summary devsecops-pipeline-lab /tmp/sonar || true
+          exit "$rc"
       - name: Scan planted vulnerabilities (the quality gate must fail)
         run: tests/sonar_gate_test.sh /tmp/sonar
 

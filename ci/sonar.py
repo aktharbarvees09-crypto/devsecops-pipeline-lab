@@ -66,6 +66,16 @@ def summary(key: str, token_dir: str) -> int:
         lines.append(f"| {c['metricKey']} ({c['status']}) | {c.get('actualValue', '')} | {rule} |")
     lines += ["", "| Measure | Value |", "|---|---|"]
     lines += [f"| {m} | {values.get(m, '-')} |" for m in metrics]
+    issues = get("issues/search", token, componentKeys=key, issueStatuses="OPEN", ps="50")
+    lines += ["", f"Open issues: {issues['total']}", ""]
+    if issues["issues"]:
+        lines += ["| Rule | Where | Impact | Message |", "|---|---|---|---|"]
+        for issue in issues["issues"]:
+            where = f"{issue['component'].split(':', 1)[-1]}:{issue.get('line', '-')}"
+            impacts = ", ".join(
+                f"{i['softwareQuality']} {i['severity']}" for i in issue.get("impacts", [])
+            )
+            lines.append(f"| {issue['rule']} | {where} | {impacts} | {issue['message']} |")
     text = "\n".join(lines)
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
