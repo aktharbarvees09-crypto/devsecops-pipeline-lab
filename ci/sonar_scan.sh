@@ -11,8 +11,9 @@ shift
 export SONAR_TOKEN SONAR_HOST_URL=${SONAR_HOST_URL:-http://localhost:9000}
 
 log "SonarScanner on $dir"
-# Same path inside and outside the container, so coverage.xml paths still match.
+# Same path inside and outside the container, so coverage.xml paths still match. The scanner
+# runs as this user (to read the code), so its work and cache folders live in the project too.
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -e SONAR_HOST_URL -e SONAR_TOKEN -e SRC_PATH="$dir" -e SONAR_USER_HOME="$dir/.sonar-cache" \
-  -v "$dir:$dir" -w "$dir" \
-  "$SONAR_SCANNER_IMAGE" -Dsonar.projectBaseDir="$dir" "$@"
+  -e SCANNER_WORKDIR_PATH="$dir/.scannerwork" -v "$dir:$dir" -w "$dir" \
+  "$SONAR_SCANNER_IMAGE" -Dsonar.projectBaseDir="$dir" -Dsonar.working.directory="$dir/.scannerwork" "$@"
