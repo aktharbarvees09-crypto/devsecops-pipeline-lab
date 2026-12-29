@@ -1,0 +1,72 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Notes API",
+    "version": "1.0.0",
+    "description": "Small API used by the DevSecOps pipeline. ZAP reads this file to know what to attack."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health check",
+        "responses": {"200": {"description": "The app is up"}}
+      }
+    },
+    "/api/notes": {
+      "get": {
+        "summary": "List notes",
+        "parameters": [
+          {"name": "limit", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 100}, "example": 20}
+        ],
+        "responses": {"200": {"description": "Notes"}, "400": {"description": "Bad limit"}}
+      },
+      "post": {
+        "summary": "Create a note",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewNote"},
+              "example": {"title": "shopping", "body": "milk and bread"}
+            }
+          }
+        },
+        "responses": {"201": {"description": "Created"}, "400": {"description": "Invalid note"}, "401": {"description": "Missing or invalid token"}}
+      }
+    },
+    "/api/notes/{note_id}": {
+      "get": {
+        "summary": "Get one note",
+        "parameters": [
+          {"name": "note_id", "in": "path", "required": true, "schema": {"type": "integer"}, "example": 1}
+        ],
+        "responses": {"200": {"description": "The note"}, "404": {"description": "Not found"}}
+      }
+    },
+    "/api/notes/search": {
+      "get": {
+        "summary": "Search note titles",
+        "parameters": [
+          {"name": "q", "in": "query", "required": true, "schema": {"type": "string", "minLength": 1, "maxLength": 100}, "example": "welcome"}
+        ],
+        "responses": {"200": {"description": "Matching notes"}, "400": {"description": "Bad query"}}
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer"}
+    },
+    "schemas": {
+      "NewNote": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 100},
+          "body": {"type": "string", "maxLength": 2000}
+        }
+      }
+    }
+  }
+}

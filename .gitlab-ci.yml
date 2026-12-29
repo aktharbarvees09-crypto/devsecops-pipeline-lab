@@ -1,0 +1,86 @@
+# GitLab CI version of the pipeline. It runs the same scripts as .github/workflows/ci.yml.
+#
+# Project CI/CD variables to set (none of them is a secret):
+#   VAULT_ADDR      your Vault, for example https://vault.example.com
+#   SONAR_HOST_URL  your SonarQube, for example https://sonarqube.example.com
+# Secrets stay in Vault. Each job logs in with its GitLab ID token (JWT auth, role "ci"),
+# so no password or token is stored in GitLab. One-time Vault setup: ci/vault_configure.sh
+# with the GitLab values in the README. CI_REGISTRY_PASSWORD is GitLab's own short-lived
+# job token for the container registry.
+
+stages: [test, sast, build, dast]
+
+variables:
+  JWT_AUDIENCE: devsecops-lab-vault
+  IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+
+.vault-login:
+  id_tokens:
+    VAULT_ID_TOKEN:
+      aud: devsecops-lab-vault
+
+.docker:
+  image: docker:29.10.2
+  services:
+    - name: docker:29.10.2-dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  before_script:
+    - apk add --no-cache bash curl jq python3
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+
+unit-tests:
+  stage: test
+  image: python:3.13-slim
+  script:
+    - pip install --no-cache-dir -r requirements-dev.txt
+    - ruff check . && ruff format --check .
+    - pytest --cov=app --cov-report=xml:coverage.xml --cov-report=term --cov-fail-under=80
+    - pip-audit -r requirements.txt --strict
+  coverage: '/^TOTAL.+?(\d+(?:\.\d+)?%)$/'
+  artifacts:
+    paths: [coverage.xml]
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+
+sonarqube:
+  stage: sast
+  extends: .vault-login
+  needs: [unit-tests]
+  image:
+    name: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0
+    entrypoint: [""]
+  script:
+    - ci/vault_login.sh /tmp/ci.env 'secret/data/devsecops/sonar#token=SONAR_TOKEN'
+    - set -a && . /tmp/ci.env && set +a
+    - sonar-scanner -Dsonar.host.url="$SONAR_HOST_URL"
+
+build-image:
+  stage: build
+  extends: .docker
+  needs: [unit-tests]
+  script:
+    - docker build -t "$IMAGE" .
+    - docker push "$IMAGE"
+
+dast-zap:
+  stage: dast
+  extends: [.docker, .vault-login]
+  needs: [build-image]
+  script:
+    - docker pull "$IMAGE"
+    - docker tag "$IMAGE" devsecops-lab:ci
+    - ci/vault_login.sh /tmp/app.env 'secret/data/devsecops/app#api_token=NOTES_API_TOKEN'
+    - set -a && . /tmp/app.env && set +a
+    - ci/app_up.sh
+    - tests/app_smoke_test.sh
+    - ci/zap_scan.sh zap-app
+  artifacts:
+    when: always
+    paths: [zap-reports/]

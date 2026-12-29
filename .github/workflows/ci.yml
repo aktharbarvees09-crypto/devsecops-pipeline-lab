@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VAULT_ADDR: http://127.0.0.1:8200
+  JWT_AUDIENCE: devsecops-lab-vault
+  JWT_DISCOVERY_URL: https://token.actions.githubusercontent.com
+  JWT_USER_CLAIM: repository
+  JWT_BOUND_CLAIMS: '{"repository": "${{ github.repository }}"}'
+  JWT_DEPLOY_BOUND_CLAIMS: '{"repository": "${{ github.repository }}", "environment": "production"}'
+
+jobs:
+  test:
+    name: Unit tests, lint, dependency audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - name: Lint (ruff with Bandit security rules, shellcheck, yamllint)
+        run: |
+          ruff check .
+          ruff format --check .
+          shellcheck ci/*.sh tests/*.sh
+          yamllint -s .
+      - name: Check the GitLab CI file
+        run: python ci/check_gitlab_ci.py
+      - name: Unit tests with coverage
+        run: pytest --cov=app --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=80
+      - name: Dependency audit (known vulnerabilities in requirements.txt)
+        run: pip-audit -r requirements.txt --strict
+
+  sast:
+    name: SAST - SonarQube quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - name: Unit tests (coverage report for SonarQube)
+        run: pytest -q --cov=app --cov-report=xml:coverage.xml
+      - name: Start SonarQube
+        run: |
+          sudo sysctl -w vm.max_map_count=524288
+          ci/sonar_up.sh /tmp/sonar
+      - name: Scan the app (the quality gate must pass)
+        run: |
+          SONAR_TOKEN=$(cat /tmp/sonar/analysis) ci/sonar_scan.sh .
+          python ci/sonar.py summary devsecops-pipeline-lab /tmp/sonar
+      - name: Scan planted vulnerabilities (the quality gate must fail)
+        run: tests/sonar_gate_test.sh /tmp/sonar
+
+  vault:
+    name: Vault - jobs log in with their OIDC identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start Vault (server mode, Raft storage)
+        run: ci/vault_up.sh /tmp/vault-root
+      - name: Configure Vault (secrets, policies, JWT auth), then revoke the root token
+        run: VAULT_TOKEN=$(cat /tmp/vault-root) REVOKE_TOKEN_AFTER=true ci/vault_configure.sh
+      - name: Vault access tests
+        run: tests/vault_test.sh /tmp/vault-root
+
+  dast:
+    name: DAST - OWASP ZAP attacks the running app
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start and configure Vault
+        run: |
+          ci/vault_up.sh /tmp/vault-root
+          VAULT_TOKEN=$(cat /tmp/vault-root) REVOKE_TOKEN_AFTER=true ci/vault_configure.sh
+      - name: Build the app image
+        run: docker build -t devsecops-lab:ci .
+      - name: Start the app with its API token from Vault
+        run: |
+          ci/vault_login.sh /tmp/app.env 'secret/data/devsecops/app#api_token=NOTES_API_TOKEN'
+          set -a && . /tmp/app.env && set +a
+          cat /tmp/app.env >> "$GITHUB_ENV"
+          ci/app_up.sh
+          tests/app_smoke_test.sh
+      - name: ZAP API scan of the app (must pass)
+        run: ci/zap_scan.sh zap-app
+      - name: ZAP scan of planted SQL injection and XSS (must be caught)
+        run: tests/zap_planted_test.sh
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-reports
+          path: zap-reports/
