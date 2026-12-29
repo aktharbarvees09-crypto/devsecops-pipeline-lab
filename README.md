@@ -38,6 +38,25 @@ A security check that never fails proves nothing. So CI also runs each scanner a
 
 The planted code is never part of the app: the normal scan excludes `tests/planted/`.
 
+## Results (from CI)
+
+| Check | Result |
+|---|---|
+| Unit tests | 39 passed, **99% coverage** (branches included); pip-audit: no known vulnerabilities |
+| SonarQube, the app | quality gate **passed**: coverage 99.4%, 0 security issues, 0 reliability issues, 0 hotspots |
+| SonarQube, planted code | quality gate **failed** (2 security issues): S4830 at `planted_sast.py:14`, S5445 at `planted_sast.py:19` |
+| Vault | login gives policy `ci-read` and a 600 s token; reading the production secret, overwriting the app secret, listing secrets and creating a policy are all **403** |
+| Vault, refused logins | wrong audience: *"audience claim does not match"*; role `deploy` outside production: *"claim "environment" is missing"*; made-up token: *"failed to verify id token signature"*; old root token: **403** |
+| ZAP, the app | 120 rules passed; 0 FAIL, 0 medium or high alerts (one Low warning, "Unexpected Content-Type", 3 instances) |
+| ZAP, planted app | **failed** with SQL Injection (40018) and Cross Site Scripting Reflected (40012) on `/api/legacy/search` |
+
+**A real finding along the way.** The first scan of the app failed the gate on rule **S4502**, "Make sure disabling CSRF protection is safe here", at `Flask(__name__)`. I reviewed it:
+- CSRF works by making a victim's browser send its cookies to the site.
+- This API sets no cookies; it accepts only a bearer token in the `Authorization` header.
+- Browsers never add that header to cross-site requests by themselves.
+
+So CSRF does not apply here. The line is marked `# NOSONAR` with the reason, and the unit test `test_never_sets_cookies` keeps that reason true: if someone adds cookies later, the test fails.
+
 ## Vault: how a job gets its secret without storing one
 
 ```
